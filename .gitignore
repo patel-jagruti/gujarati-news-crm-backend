@@ -1,0 +1,29 @@
+
+# Dependencies
+node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+
+# Generated Prisma files
+/src/generated/prisma/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Editor settings
+.vscode/
+
+.agents/
+.claude/
+.windsurf/
+dist/
+.postman/
+postman/
+skills-lock.json

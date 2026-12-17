@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  PROPOSAL_SENT
+  WON
+  LOST
+}
+
+enum ActivityType {
+  CALL
+  EMAIL
+  MEETING
+  WHATSAPP
+  NOTE
+}
+
+model Role {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  users     User[]
+  createdAt DateTime @default(now())
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  password     String
+  roleId       String
+  role         Role     @relation(fields: [roleId], references: [id])
+  assignedLeads Lead[]
+  activities   Activity[]
+  stageChanges LeadStageHistory[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model LeadSource {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  leads     Lead[]
+  createdAt DateTime @default(now())
+}
+
+model PipelineStage {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  order     Int      @unique
+  leads     Lead[]
+  history   LeadStageHistory[]
+}
+
+model Lead {
+  id          String      @id @default(cuid())
+  name        String
+  email       String?
+  phone       String
+  company     String?
+  message     String?
+  status      LeadStatus  @default(NEW)
+
+  sourceId    String
+  source      LeadSource  @relation(fields: [sourceId], references: [id])
+
+  stageId     String
+  stage       PipelineStage @relation(fields: [stageId], references: [id])
+
+  assignedToId String?
+  assignedTo   User?      @relation(fields: [assignedToId], references: [id])
+
+  activities  Activity[]
+  history     LeadStageHistory[]
+  duplicates  DuplicateMatch[] @relation("OriginalLead")
+  duplicateOf DuplicateMatch[] @relation("DuplicateLead")
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([email])
+  @@index([phone])
+  @@index([status])
+}
+
+model LeadStageHistory {
+  id        String   @id @default(cuid())
+  leadId    String
+  stageId   String
+  changedById String
+  lead      Lead     @relation(fields: [leadId], references: [id])
+  stage     PipelineStage @relation(fields: [stageId], references: [id])
+  changedBy User     @relation(fields: [changedById], references: [id])
+  changedAt DateTime @default(now())
+}
+
+model Activity {
+  id          String       @id @default(cuid())
+  type        ActivityType
+  description String
+  leadId      String
+  userId      String
+  lead        Lead         @relation(fields: [leadId], references: [id])
+  user        User         @relation(fields: [userId], references: [id])
+  createdAt   DateTime     @default(now())
+}
+
+model DuplicateMatch {
+  id              String   @id @default(cuid())
+  originalLeadId  String
+  duplicateLeadId String
+  matchReason     String
+  reviewed        Boolean  @default(false)
+
+  originalLead    Lead @relation("OriginalLead", fields: [originalLeadId], references: [id])
+  duplicateLead   Lead @relation("DuplicateLead", fields: [duplicateLeadId], references: [id])
+
+  createdAt       DateTime @default(now())
+
+  @@unique([originalLeadId, duplicateLeadId])
+}
