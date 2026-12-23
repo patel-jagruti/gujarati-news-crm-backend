@@ -5,15 +5,16 @@ A backend CRM system for a regional Gujarati news portal to capture leads from m
 ## Features
 
 - JWT-based user authentication.
-- Role-based access control (ADMIN, MANAGER, SALES).
+- Role-based access control (ADMIN, MANAGER, SALES) with user role management.
 - Lead creation, retrieval, updating, and deletion.
 - Duplicate lead detection using normalized email and phone numbers.
-- Duplicate match management and review.
-- Sales pipeline management with stage history.
+- Duplicate match management, review, and merge workflow.
+- Sales pipeline management with stage history and synchronized lead status.
 - Activity tracking (CALL, EMAIL, MEETING, WHATSAPP, NOTE).
 - Request validation using Zod.
 - PostgreSQL database with Prisma ORM.
-- Automated API tests using Jest and Supertest.
+- Dark-mode default UI & JSON design tokens (`/ui`, `/api/theme/tokens`).
+- Automated API & theme tests using Jest and Supertest.
 
 ## Technology Stack
 
@@ -40,11 +41,15 @@ CRM/
 │   ├── controllers/
 │   ├── middleware/
 │   ├── routes/
+│   ├── theme/
+│   │   ├── tokens.json
+│   │   └── themeRenderer.js
 │   ├── validators/
 │   ├── app.js
 │   └── server.js
 ├── tests/
-│   └── api.test.js
+│   ├── api.test.js
+│   └── theme.test.js
 ├── .env
 ├── .gitignore
 ├── package.json
@@ -56,7 +61,7 @@ CRM/
 Clone the repository:
 
 ```bash
-git clone YOUR_REPOSITORY_URL
+git clone https://github.com/patel-jagruti/gujarati-news-crm-backend.git
 cd CRM
 ```
 
@@ -128,16 +133,24 @@ GET /
 | POST | `/api/auth/login` | Login |
 | GET | `/api/auth/profile` | Get profile |
 | GET | `/api/auth/admin-check` | Admin authorization check |
+| GET | `/api/auth/users` | List users (ADMIN, MANAGER) |
+| PATCH | `/api/auth/users/:id/role` | Update user role (ADMIN) |
+| GET | `/api/leads/sources` | List lead sources |
+| GET | `/api/leads/stages` | List pipeline stages |
 | POST | `/api/leads` | Create lead |
 | GET | `/api/leads` | List leads |
 | GET | `/api/leads/:id` | Get lead |
-| PUT | `/api/leads/:id` | Update lead |
+| GET | `/api/leads/:id/history` | Get lead stage history |
+| PUT | `/api/leads/:id` | Update lead & sync stage/status |
 | DELETE | `/api/leads/:id` | Delete lead |
 | GET | `/api/leads/duplicates` | List duplicate matches |
 | GET | `/api/leads/duplicates/:id` | Get duplicate match |
 | PATCH | `/api/leads/duplicates/:id/review` | Review duplicate match |
+| POST | `/api/leads/duplicates/:id/merge` | Merge duplicate lead into original |
 | POST | `/api/activities` | Create activity |
 | GET | `/api/activities/lead/:leadId` | Get lead activities |
+| GET | `/api/theme/tokens` | Get dark/light design tokens JSON |
+| GET | `/ui` | Dark-mode API Explorer UI |
 
 Protected endpoints require a JWT Bearer token.
 
@@ -170,13 +183,17 @@ Access to protected operations is controlled by role-based authorization.
 
 ## Automated Tests
 
-Run:
+Run all tests (requires database access for `tests/api.test.js`):
 
 ```bash
 npm test
 ```
 
-The current verified test result is **31 passing tests**.
+Run offline dark-mode & design-token tests:
+
+```bash
+npx jest tests/theme.test.js
+```
 
 ## Database ER Diagram
 

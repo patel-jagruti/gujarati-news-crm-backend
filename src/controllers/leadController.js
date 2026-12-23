@@ -106,6 +106,15 @@ const saveDuplicateMatch = async (
 // 1. CREATE A NEW LEAD
 // ==========================================
 
+const LEAD_STATUSES = [
+  "NEW",
+  "CONTACTED",
+  "QUALIFIED",
+  "PROPOSAL_SENT",
+  "WON",
+  "LOST",
+];
+
 const createLead = async (req, res) => {
   try {
     const {
@@ -116,14 +125,18 @@ const createLead = async (req, res) => {
       message,
       sourceId,
       assignedToId,
+      allowDuplicate = false,
     } = req.body;
 
     const duplicateLead = await findDuplicateLead(email, phone);
 
-    if (duplicateLead) {
+    if (duplicateLead && !allowDuplicate) {
+      const matchReason = getMatchReason(email, phone, duplicateLead);
+
       return res.status(409).json({
         success: false,
         message: "Duplicate lead detected",
+        matchReason,
         duplicate: {
           id: duplicateLead.id,
           name: duplicateLead.name,
@@ -200,6 +213,18 @@ const createLead = async (req, res) => {
           changedById: req.user.userId,
         },
       });
+
+      if (duplicateLead && allowDuplicate) {
+        const matchReason = getMatchReason(email, phone, duplicateLead);
+        await tx.duplicateMatch.create({
+          data: {
+            originalLeadId: duplicateLead.id,
+            duplicateLeadId: newLead.id,
+            matchReason,
+            reviewed: false,
+          },
+        });
+      }
 
       return newLead;
     });
@@ -421,6 +446,7 @@ const updateLead = async (req, res) => {
       sourceId,
       assignedToId,
       stageId,
+      status,
     } = req.body;
 
     // Check duplicate email or phone
@@ -498,7 +524,10 @@ const updateLead = async (req, res) => {
       }
     }
 
-    // Validate pipeline stage
+    // Validate pipeline stage / sync status
+    let resolvedStageId = stageId;
+    let resolvedStatus;
+
     if (stageId !== undefined) {
       const stage = await prisma.pipelineStage.findUnique({
         where: { id: stageId },
@@ -510,10 +539,29 @@ const updateLead = async (req, res) => {
           message: "Invalid pipeline stage",
         });
       }
+
+      if (LEAD_STATUSES.includes(stage.name)) {
+        resolvedStatus = stage.name;
+      }
+    } else if (status !== undefined) {
+      const matchingStage = await prisma.pipelineStage.findUnique({
+        where: { name: status },
+      });
+
+      if (!matchingStage) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid pipeline status",
+        });
+      }
+
+      resolvedStageId = matchingStage.id;
+      resolvedStatus = status;
     }
 
     const stageChanged =
-      stageId !== undefined && stageId !== existingLead.stageId;
+      resolvedStageId !== undefined &&
+      resolvedStageId !== existingLead.stageId;
 
     const updatedLead = await prisma.$transaction(async (tx) => {
       const lead = await tx.lead.update({
@@ -532,7 +580,8 @@ const updateLead = async (req, res) => {
           ...(assignedToId !== undefined && {
             assignedToId: assignedToId || null,
           }),
-          ...(stageChanged && { stageId }),
+          ...(stageChanged && { stageId: resolvedStageId }),
+          ...(resolvedStatus !== undefined && { status: resolvedStatus }),
         },
         include: {
           source: true,
@@ -551,7 +600,7 @@ const updateLead = async (req, res) => {
         await tx.leadStageHistory.create({
           data: {
             leadId: id,
-            stageId,
+            stageId: resolvedStageId,
             changedById: req.user.userId,
           },
         });
@@ -838,6 +887,178 @@ const markDuplicateMatchReviewed = async (req, res) => {
   }
 };
 
+// ==========================================
+// 9. MERGE DUPLICATE LEAD INTO ORIGINAL
+// ==========================================
+
+const mergeDuplicateMatch = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const match = await prisma.duplicateMatch.findUnique({
+      where: { id },
+      include: {
+        originalLead: true,
+        duplicateLead: true,
+      },
+    });
+
+    if (!match) {
+      return res.status(404).json({
+        success: false,
+        message: "Duplicate match not found",
+      });
+    }
+
+    const lostStage = await prisma.pipelineStage.findUnique({
+      where: { name: "LOST" },
+    });
+
+    const result = await prisma.$transaction(async (tx) => {
+      // Transfer activities from duplicateLead to originalLead
+      await tx.activity.updateMany({
+        where: { leadId: match.duplicateLeadId },
+        data: { leadId: match.originalLeadId },
+      });
+
+      // Fill missing optional fields on originalLead
+      const mergedOriginal = await tx.lead.update({
+        where: { id: match.originalLeadId },
+        data: {
+          email: match.originalLead.email || match.duplicateLead.email,
+          company: match.originalLead.company || match.duplicateLead.company,
+          message: match.originalLead.message || match.duplicateLead.message,
+        },
+      });
+
+      // Mark duplicateLead as LOST if stage exists, and record history
+      if (lostStage && match.duplicateLead.stageId !== lostStage.id) {
+        await tx.lead.update({
+          where: { id: match.duplicateLeadId },
+          data: {
+            stageId: lostStage.id,
+            status: "LOST",
+          },
+        });
+
+        await tx.leadStageHistory.create({
+          data: {
+            leadId: match.duplicateLeadId,
+            stageId: lostStage.id,
+            changedById: req.user.userId,
+          },
+        });
+      }
+
+      const reviewedMatch = await tx.duplicateMatch.update({
+        where: { id },
+        data: { reviewed: true },
+      });
+
+      return { mergedOriginal, reviewedMatch };
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Duplicate lead merged into original lead successfully",
+      originalLead: result.mergedOriginal,
+      match: result.reviewedMatch,
+    });
+  } catch (error) {
+    console.error("Merge duplicate match error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to merge duplicate match",
+    });
+  }
+};
+
+// ==========================================
+// 10. LEAD STAGE HISTORY & LOOKUP ENDPOINTS
+// ==========================================
+
+const getLeadHistory = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const lead = await prisma.lead.findUnique({ where: { id } });
+    if (!lead) {
+      return res.status(404).json({
+        success: false,
+        message: "Lead not found",
+      });
+    }
+
+    const history = await prisma.leadStageHistory.findMany({
+      where: { leadId: id },
+      include: {
+        stage: true,
+        changedBy: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          },
+        },
+      },
+      orderBy: { changedAt: "desc" },
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: history.length,
+      history,
+    });
+  } catch (error) {
+    console.error("Get lead history error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to fetch lead stage history",
+    });
+  }
+};
+
+const getLeadSources = async (req, res) => {
+  try {
+    const sources = await prisma.leadSource.findMany({
+      orderBy: { name: "asc" },
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: sources.length,
+      sources,
+    });
+  } catch (error) {
+    console.error("Get lead sources error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to fetch lead sources",
+    });
+  }
+};
+
+const getPipelineStages = async (req, res) => {
+  try {
+    const stages = await prisma.pipelineStage.findMany({
+      orderBy: { order: "asc" },
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: stages.length,
+      stages,
+    });
+  } catch (error) {
+    console.error("Get pipeline stages error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to fetch pipeline stages",
+    });
+  }
+};
+
 
 // ==========================================
 // EXPORT CONTROLLERS
@@ -853,4 +1074,8 @@ module.exports = {
   getAllDuplicateMatches,
   getDuplicateMatchById,
   markDuplicateMatchReviewed,
+  mergeDuplicateMatch,
+  getLeadHistory,
+  getLeadSources,
+  getPipelineStages,
 };

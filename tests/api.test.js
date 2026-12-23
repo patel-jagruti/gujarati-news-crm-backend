@@ -17,6 +17,8 @@ let managerUserId;
 
 let adminTestLeadId;
 let managerTestLeadId;
+let seededRahulLeadCreatedByTest = false;
+let seededRahulLeadId = null;
 
 let websiteSourceId;
 let newStageId;
@@ -163,12 +165,34 @@ beforeAll(async () => {
   );
 
   managerTestLeadId = managerLead.id;
+
+  // Ensure baseline lead exists for duplicate detection tests
+  const existingRahul = await prisma.lead.findFirst({
+    where: {
+      OR: [{ email: "rahul@example.com" }, { phone: "9876543210" }],
+    },
+  });
+
+  if (!existingRahul) {
+    const rahulLead = await createTestLead(
+      "Rahul Mehta",
+      "rahul@example.com",
+      "9876543210",
+      salesUserId
+    );
+    seededRahulLeadId = rahulLead.id;
+    seededRahulLeadCreatedByTest = true;
+  }
 });
 
 afterAll(async () => {
   try {
     await deleteTestLead(adminTestLeadId);
     await deleteTestLead(managerTestLeadId);
+
+    if (seededRahulLeadCreatedByTest && seededRahulLeadId) {
+      await deleteTestLead(seededRahulLeadId);
+    }
 
     if (salesUserId) {
       await prisma.user.deleteMany({
@@ -444,6 +468,7 @@ test("PUT /api/leads/:id should create a stage history record", async () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.body.success).toBe(true);
+    expect(response.body.lead.status).toBe("CONTACTED");
 
     const history = await prisma.leadStageHistory.findFirst({
       where: {
@@ -454,6 +479,13 @@ test("PUT /api/leads/:id should create a stage history record", async () => {
 
     expect(history).toBeTruthy();
     expect(history.changedById).toBeTruthy();
+
+    const historyResponse = await request(app)
+      .get(`/api/leads/${testLead.id}/history`)
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(historyResponse.statusCode).toBe(200);
+    expect(historyResponse.body.count).toBeGreaterThanOrEqual(1);
   } finally {
     await deleteTestLead(testLead.id);
   }
@@ -685,6 +717,86 @@ describe("Duplicate Match Management API Tests", () => {
       .set("Authorization", `Bearer ${adminToken}`);
 
     expect(response.statusCode).toBe(404);
+  });
+
+  test("POST /api/leads/duplicates/:id/merge should forbid SALES users", async () => {
+    const response = await request(app)
+      .post(`/api/leads/duplicates/${duplicateMatchId}/merge`)
+      .set("Authorization", `Bearer ${salesToken}`);
+
+    expect(response.statusCode).toBe(403);
+  });
+
+  test("POST /api/leads/duplicates/:id/merge should merge duplicate lead for ADMIN", async () => {
+    const response = await request(app)
+      .post(`/api/leads/duplicates/${duplicateMatchId}/merge`)
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body.success).toBe(true);
+    expect(response.body.match.reviewed).toBe(true);
+  });
+});
+
+describe("Lookup & RBAC User Management API Tests", () => {
+  test("GET /api/leads/sources should list seeded lead sources", async () => {
+    const response = await request(app)
+      .get("/api/leads/sources")
+      .set("Authorization", `Bearer ${salesToken}`);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body.success).toBe(true);
+    expect(response.body.count).toBeGreaterThanOrEqual(5);
+  });
+
+  test("GET /api/leads/stages should list ordered pipeline stages", async () => {
+    const response = await request(app)
+      .get("/api/leads/stages")
+      .set("Authorization", `Bearer ${salesToken}`);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body.success).toBe(true);
+    expect(response.body.count).toBeGreaterThanOrEqual(6);
+  });
+
+  test("GET /api/auth/users should forbid SALES users and allow ADMIN", async () => {
+    const forbiddenRes = await request(app)
+      .get("/api/auth/users")
+      .set("Authorization", `Bearer ${salesToken}`);
+
+    expect(forbiddenRes.statusCode).toBe(403);
+
+    const adminRes = await request(app)
+      .get("/api/auth/users")
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(adminRes.statusCode).toBe(200);
+    expect(adminRes.body.success).toBe(true);
+  });
+
+  test("PATCH /api/auth/users/:id/role should forbid SALES and allow ADMIN", async () => {
+    const forbiddenRes = await request(app)
+      .patch(`/api/auth/users/${salesUserId}/role`)
+      .set("Authorization", `Bearer ${salesToken}`)
+      .send({ role: "MANAGER" });
+
+    expect(forbiddenRes.statusCode).toBe(403);
+
+    const promoteRes = await request(app)
+      .patch(`/api/auth/users/${salesUserId}/role`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ role: "MANAGER" });
+
+    expect(promoteRes.statusCode).toBe(200);
+    expect(promoteRes.body.user.role.name).toBe("MANAGER");
+
+    // Restore SALES role
+    const restoreRes = await request(app)
+      .patch(`/api/auth/users/${salesUserId}/role`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ role: "SALES" });
+
+    expect(restoreRes.statusCode).toBe(200);
   });
 });
 

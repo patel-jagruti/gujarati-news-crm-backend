@@ -114,4 +114,89 @@ const login = async (req, res) => {
   }
 };
 
-module.exports = { register, login };
+// List users (ADMIN / MANAGER)
+const listUsers = async (req, res) => {
+  try {
+    const users = await prisma.user.findMany({
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        createdAt: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: users.length,
+      users,
+    });
+  } catch (error) {
+    console.error("List users error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to fetch users",
+    });
+  }
+};
+
+// Update user role (ADMIN only)
+const updateUserRole = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { role: roleName } = req.body;
+
+    const targetUser = await prisma.user.findUnique({ where: { id } });
+    if (!targetUser) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    const role = await prisma.role.findUnique({ where: { name: roleName } });
+    if (!role) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid role",
+      });
+    }
+
+    const updatedUser = await prisma.user.update({
+      where: { id },
+      data: { roleId: role.id },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "User role updated successfully",
+      user: updatedUser,
+    });
+  } catch (error) {
+    console.error("Update user role error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to update user role",
+    });
+  }
+};
+
+module.exports = { register, login, listUsers, updateUserRole };

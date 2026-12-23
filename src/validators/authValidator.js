@@ -12,7 +12,12 @@ const loginSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
+const updateUserRoleSchema = z.object({
+  role: z.enum(["ADMIN", "MANAGER", "SALES"]),
+});
+
 module.exports = {
   registerSchema,
   loginSchema,
+  updateUserRoleSchema,
 };

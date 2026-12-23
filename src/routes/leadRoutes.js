@@ -16,6 +16,10 @@ const {
   getAllDuplicateMatches,
   getDuplicateMatchById,
   markDuplicateMatchReviewed,
+  mergeDuplicateMatch,
+  getLeadHistory,
+  getLeadSources,
+  getPipelineStages,
 } = require("../controllers/leadController");
 
 const {
@@ -45,6 +49,13 @@ const validate = (schema) => (req, res, next) => {
 };
 
 // ==========================================
+// LOOKUP ROUTES (SOURCES & PIPELINE STAGES)
+// ==========================================
+
+router.get("/sources", authenticate, getLeadSources);
+router.get("/stages", authenticate, getPipelineStages);
+
+// ==========================================
 // DUPLICATE MATCH ROUTES
 // ==========================================
 
@@ -70,6 +81,14 @@ router.patch(
   markDuplicateMatchReviewed
 );
 
+// Merge duplicate match into original lead
+router.post(
+  "/duplicates/:id/merge",
+  authenticate,
+  authorize("ADMIN", "MANAGER"),
+  mergeDuplicateMatch
+);
+
 // ==========================================
 // LEAD ROUTES
 // ==========================================
@@ -84,6 +103,9 @@ router.post(
 
 // Get all leads
 router.get("/", authenticate, getAllLeads);
+
+// Get lead stage history
+router.get("/:id/history", authenticate, getLeadHistory);
 
 // Get single lead
 router.get("/:id", authenticate, getLeadById);

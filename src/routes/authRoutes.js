@@ -2,8 +2,17 @@ const { authenticate, authorize } = require("../middleware/authMiddleware");
 const express = require("express");
 const router = express.Router();
 
-const { register, login } = require("../controllers/authController");
-const { registerSchema, loginSchema } = require("../validators/authValidator");
+const {
+  register,
+  login,
+  listUsers,
+  updateUserRole,
+} = require("../controllers/authController");
+const {
+  registerSchema,
+  loginSchema,
+  updateUserRoleSchema,
+} = require("../validators/authValidator");
 
 // Validation middleware
 const validate = (schema) => (req, res, next) => {
@@ -72,4 +81,15 @@ router.get("/admin-check", authenticate, authorize("ADMIN"), (req, res) => {
     message: "Welcome Admin! Access granted.",
   });
 });
+
+// User & Role Management
+router.get("/users", authenticate, authorize("ADMIN", "MANAGER"), listUsers);
+router.patch(
+  "/users/:id/role",
+  authenticate,
+  authorize("ADMIN"),
+  validate(updateUserRoleSchema),
+  updateUserRole
+);
+
 module.exports = router;

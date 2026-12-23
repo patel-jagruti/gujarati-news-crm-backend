@@ -28,6 +28,8 @@ const createLeadSchema = z.object({
     .string()
     .optional()
     .nullable(),
+
+  allowDuplicate: z.boolean().optional(),
 });
 
 
@@ -40,6 +42,9 @@ const updateLeadSchema = z.object({
   sourceId: z.string().min(1, "Lead source is required").optional(),
   assignedToId: z.string().optional().nullable(),
   stageId: z.string().min(1, "Pipeline stage is required").optional(),
+  status: z
+    .enum(["NEW", "CONTACTED", "QUALIFIED", "PROPOSAL_SENT", "WON", "LOST"])
+    .optional(),
 });
 
 
